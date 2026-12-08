@@ -1,0 +1,115 @@
+# Exploitation : ce qui change sans commit (C14, C16).
+# - toutes les 6 h : l'image réellement en production est-elle toujours signée par notre pipeline,
+#   et contient-elle une CVE critique publiée depuis le déploiement ? (E4, E3)
+# - chaque nuit : l'infrastructure réelle a-t-elle dérivé du Terraform ? (E5)
+# Un échec ouvre une issue « astreinte » et GitHub notifie par e-mail.
+name: surveillance
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  APP: projet-g5-coffre
+  SIGNATAIRE: https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/.github/workflows/livraison.yml@refs/heads/main
+  EMETTEUR_OIDC: https://token.actions.githubusercontent.com
+
+jobs:
+  image-production:
+    name: C14 CVE et signature de l'image en production
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/installer-outils.sh trivy
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Image réellement servie
+        env:
+          RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          image=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].image" -o tsv)
+          echo "IMAGE_PROD=$image" >> "$GITHUB_ENV"
+          echo "Image en production : \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+      # Une image changée à la main ou hors pipeline n'a pas notre signature : alerte (E1, E3, E5).
+      - name: Signature et SBOM attestée
+        run: |
+          cosign verify "$IMAGE_PROD" --certificate-identity "$SIGNATAIRE" --certificate-oidc-issuer "$EMETTEUR_OIDC" > /dev/null
+          cosign verify-attestation --type cyclonedx "$IMAGE_PROD" --certificate-identity "$SIGNATAIRE" --certificate-oidc-issuer "$EMETTEUR_OIDC" > /dev/null
+      # Le délai E4 (72 h) court depuis la publication de la CVE : on rescanne avec la base du jour.
+      - name: CVE critiques corrigeables
+        run: trivy image --severity CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --exit-code 1 "$IMAGE_PROD"
+
+  derive:
+    name: C16 dérive de l'infrastructure
+    if: github.event.schedule == '41 3 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_resource_group_name: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TF_VAR_container_app_environment_id: ${{ vars.AZURE_CONTAINER_APP_ENVIRONMENT_ID }}
+      TF_VAR_email_alertes: ${{ vars.ALERT_EMAIL }}
+      TFSTATE_RG: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      TFSTATE_SA: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+      TFSTATE_CT: ${{ vars.TFSTATE_CONTAINER }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # Code 0 : conforme. Code 2 : la réalité diffère du code, donc quelqu'un a modifié l'infra hors pipeline.
+      - name: Plan de dérive
+        run: |
+          source scripts/image-en-production.sh
+          scripts/terraform-init.sh
+          set +e
+          terraform -chdir=infra plan -input=false -lock=false -detailed-exitcode -no-color > derive.txt
+          code=$?
+          set -e
+          { echo '### Dérive'; echo '```'; tail -n 60 derive.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = 2 ]; then echo "::error::Dérive détectée entre Terraform et Azure"; fi
+          exit "$code"
+
+  astreinte:
+    name: Prévenir l'astreinte
+    needs: [image-production, derive]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create astreinte --repo "$GITHUB_REPOSITORY" --color B60205 --force
+          gh issue create --repo "$GITHUB_REPOSITORY" --label astreinte \
+            --title "Surveillance en échec ($(date -u +%Y-%m-%dT%H:%MZ))" \
+            --body "Le run $RUN a échoué : CVE critique, image non signée en production ou dérive d'infrastructure. Délai E4 : 72 h depuis la publication de la CVE."

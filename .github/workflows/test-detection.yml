@@ -1,0 +1,64 @@
+# C19 : prouver chaque semaine que les détections D1 et D3 fonctionnent et que l'alerte part (E6).
+# Attaque simulée sur la production, sans aucun identifiant réel, puis vérification que les événements
+# arrivent dans Application Insights et que la règle d'alerte s'est déclenchée.
+name: test-detection
+
+on:
+  schedule:
+    - cron: "7 9 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  attaque-simulee:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Attaque simulée (D1 énumération de liens, D3 force brute)
+        run: |
+          url="https://$(az containerapp show -n projet-g5-coffre -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)"
+          for i in $(seq 1 25); do
+            curl -s -o /dev/null -A "c21-test-detection" "$url/depot/test-detection-$RANDOM$RANDOM$i"
+          done
+          for _ in $(seq 1 12); do
+            curl -s -o /dev/null -A "c21-test-detection" -H 'Content-Type: application/json' \
+              -d '{"email":"test-detection@portelune.invalid","mot_de_passe":"faux"}' "$url/auth/connexion"
+          done
+          echo "DEBUT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
+      - name: Les événements arrivent dans Application Insights
+        run: |
+          az extension add --name application-insights --only-show-errors
+          app_id=$(az monitor app-insights component show --app appi-projet-g5 -g "$RG" --query appId -o tsv)
+          requete="traces | where timestamp > datetime($DEBUT) - 5m | extend e = tostring(customDimensions.evenement) | where e in ('depot_jeton_invalide','connexion_echouee') | summarize n = count() by e"
+          for _ in $(seq 1 20); do
+            resultat=$(az monitor app-insights query --app "$app_id" --analytics-query "$requete" -o json)
+            n=$(echo "$resultat" | jq '[.tables[0].rows[] | select(.[1] >= 10)] | length')
+            [ "$n" = 2 ] && break
+            sleep 30
+          done
+          echo "$resultat" | jq -c '.tables[0].rows'
+          [ "$n" = 2 ] || { echo "::error::Événements D1/D3 absents d'Application Insights"; exit 1; }
+
+      - name: L'alerte s'est déclenchée
+        run: |
+          az extension add --name resource-graph --only-show-errors
+          requete="alertsmanagementresources | where properties.essentials.alertRule endswith 'alerte-projet-g5-detections' | where todatetime(properties.essentials.startDateTime) > todatetime('$DEBUT') - 10m | project id, etat = properties.essentials.monitorCondition"
+          for _ in $(seq 1 20); do
+            n=$(az graph query -q "$requete" --query "count" -o tsv)
+            [ "${n:-0}" -ge 1 ] && break
+            sleep 30
+          done
+          [ "${n:-0}" -ge 1 ] || { echo "::error::Aucune alerte déclenchée : l'astreinte n'aurait pas été prévenue"; exit 1; }
+          echo "Détections D1/D3 : événements reçus et $n alerte(s) déclenchée(s)" >> "$GITHUB_STEP_SUMMARY"

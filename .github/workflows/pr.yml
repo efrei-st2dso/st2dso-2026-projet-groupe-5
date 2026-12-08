@@ -1,0 +1,160 @@
+# Contrôles de pull request (C02 à C09). Aucun de ces jobs n'obtient l'identité de déploiement :
+# le seul accès Azure possible depuis une PR est l'identité de lecture (AZURE.md).
+name: pr
+
+on:
+  pull_request:
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: C02 secrets (Gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: scripts/installer-outils.sh gitleaks
+      - run: gitleaks git . --redact --no-banner --exit-code 1
+
+  tests:
+    name: C03 tests et matrice d'autorisation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - working-directory: app
+        run: |
+          pip install --require-hashes --no-deps -r requirements.txt
+          pip install -r requirements-dev.txt
+          python -m pytest -v
+
+  sast:
+    name: C04 SAST (Semgrep)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install semgrep==1.188.0
+      # Bloquant : nos règles maison et les règles ERROR du jeu Python. Les WARNING sont seulement affichées.
+      - run: semgrep scan --config .semgrep/ --config p/python --severity ERROR --error --metrics off app/
+      - run: semgrep scan --config p/python --severity WARNING --metrics off app/ || true
+
+  sca:
+    name: C05 dépendances (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/installer-outils.sh trivy
+      # Bloque : CVE critique avec correctif. Exceptions datées dans .trivyignore.yaml (expired_at obligatoire).
+      - run: trivy fs --scanners vuln --severity CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --exit-code 1 app/
+      - run: trivy fs --scanners vuln --severity HIGH --ignorefile .trivyignore.yaml --exit-code 0 app/
+
+  pipeline:
+    name: C06 sécurité des workflows (zizmor)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pip install zizmor==1.33.1
+      - run: zizmor --offline --min-severity medium .github/workflows/
+
+  image:
+    name: C09 image (construction et Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/installer-outils.sh trivy
+      - run: docker build -t coffre:pr app
+      - name: Utilisateur non root et /health
+        run: |
+          uid=$(docker run --rm coffre:pr id -u)
+          [ "$uid" != "0" ] || { echo "::error::Le conteneur tourne en root"; exit 1; }
+          docker run -d --name api -p 8000:8000 coffre:pr
+          for _ in $(seq 1 30); do curl -sf http://localhost:8000/health && break; sleep 1; done
+          curl -sf http://localhost:8000/health
+      - run: trivy image --severity CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --exit-code 1 coffre:pr
+
+  infra:
+    name: C07-C08 infrastructure (Checkov, Rego sur le plan)
+    runs-on: ubuntu-latest
+    # Les PR venant d'un fork n'ont ni variables ni jeton OIDC : seuls les contrôles hors ligne s'y exécutent.
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MEME_DEPOT: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_resource_group_name: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TF_VAR_container_app_environment_id: ${{ vars.AZURE_CONTAINER_APP_ENVIRONMENT_ID }}
+      TF_VAR_email_alertes: ${{ vars.ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - run: scripts/installer-outils.sh conftest
+      - run: terraform -chdir=infra fmt -check -recursive
+      - run: conftest verify -p policy
+      # Bloquant : les résultats déjà triés sont annotés #checkov:skip avec leur justification dans le code.
+      - run: |
+          pip install checkov==3.4.14
+          checkov -d infra --framework terraform --compact --quiet
+      - if: env.MEME_DEPOT == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - if: env.MEME_DEPOT == 'true'
+        name: Plan et règles Rego sur le plan
+        env:
+          RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+          TFSTATE_RG: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          TFSTATE_SA: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          TFSTATE_CT: ${{ vars.TFSTATE_CONTAINER }}
+        run: |
+          source scripts/image-en-production.sh
+          scripts/terraform-init.sh
+          terraform -chdir=infra plan -input=false -lock-timeout=5m -out=tfplan
+          terraform -chdir=infra show -json tfplan > tfplan.json
+          conftest test tfplan.json -p policy
+          { echo '### Plan Terraform'; echo '```'; terraform -chdir=infra show -no-color tfplan | tail -n 60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

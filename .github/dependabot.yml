@@ -1,0 +1,23 @@
+# C15 : propose les mises à jour. Chaque PR passe par toute la chaîne, sans raccourci (pas de fusion automatique).
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /app
+    schedule:
+      interval: daily
+    labels: [dependances]
+  - package-ecosystem: docker
+    directory: /app
+    schedule:
+      interval: daily
+    labels: [dependances]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependances]
+  - package-ecosystem: terraform
+    directory: /infra
+    schedule:
+      interval: weekly
+    labels: [dependances]

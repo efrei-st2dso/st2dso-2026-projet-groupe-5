@@ -1,0 +1,200 @@
+# Du merge sur main à la production (C08 à C13).
+# 1. image : construite une seule fois, scannée, publiée par digest, signée, SBOM et provenance attestées.
+# 2. plan  : identité de lecture, plan Terraform + règles Rego, affiché pour l'approbateur.
+# 3. production : environnement GitHub « production » (approbation d'une autre personne), seule voie vers
+#    l'identité de déploiement. Vérifie la signature avant d'appliquer.
+name: livraison
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "infra/**", "policy/**", "scripts/**", ".github/workflows/livraison.yml"]
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "Redéployer un digest existant (retour arrière), ex. sha256:… Vide = construire main"
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/efrei-st2dso/st2dso-2026-projet-groupe-5
+  SIGNATAIRE: https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/.github/workflows/livraison.yml@refs/heads/main
+  EMETTEUR_OIDC: https://token.actions.githubusercontent.com
+
+jobs:
+  image:
+    name: C09-C10 image signée
+    if: inputs.digest == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # publier sur GHCR
+      id-token: write # signature cosign sans clé (Sigstore) et attestation de provenance
+      attestations: write
+    outputs:
+      digest: ${{ steps.publier.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/installer-outils.sh trivy
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Construire
+        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" app
+
+      - name: C09 Trivy (bloquant sur critique corrigeable)
+        run: trivy image --severity CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --exit-code 1 "$IMAGE:$GITHUB_SHA"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publier et relever le digest
+        id: publier
+        run: |
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA" | cut -d@ -f2)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Image publiée : \`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: C10 SBOM CycloneDX, signature et attestation SBOM
+        env:
+          DIGEST: ${{ steps.publier.outputs.digest }}
+        run: |
+          trivy image --format cyclonedx --output sbom.cdx.json "$IMAGE@$DIGEST"
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$IMAGE@$DIGEST"
+
+      - name: C10 provenance SLSA
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.publier.outputs.digest }}
+          push-to-registry: true
+
+  plan:
+    name: C08 plan et Rego (identité de lecture)
+    needs: image
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_resource_group_name: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TF_VAR_container_app_environment_id: ${{ vars.AZURE_CONTAINER_APP_ENVIRONMENT_ID }}
+      TF_VAR_email_alertes: ${{ vars.ALERT_EMAIL }}
+      TF_VAR_image: ghcr.io/efrei-st2dso/st2dso-2026-projet-groupe-5@${{ needs.image.outputs.digest || inputs.digest }}
+      TF_VAR_version_code: ${{ inputs.digest && format('retour-{0}', inputs.digest) || github.sha }}
+      TFSTATE_RG: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      TFSTATE_SA: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+      TFSTATE_CT: ${{ vars.TFSTATE_CONTAINER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - run: scripts/installer-outils.sh conftest
+      - name: Plan et règles Rego
+        run: |
+          scripts/terraform-init.sh
+          terraform -chdir=infra plan -input=false -lock-timeout=5m -out=tfplan
+          terraform -chdir=infra show -json tfplan > tfplan.json
+          conftest test tfplan.json -p policy
+          { echo '### Plan soumis à approbation'; echo '```'; terraform -chdir=infra show -no-color tfplan | tail -n 80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  production:
+    name: C11-C13 production
+    needs: [image, plan]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    # C11 : approbateurs requis, « Prevent self-review », branche main seule (Settings → Environments).
+    # Ce nom est aussi la seule clé qui ouvre l'identité de déploiement (sujet environment:production).
+    environment:
+      name: production
+      url: ${{ steps.appliquer.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: read
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_DEPLOY }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_resource_group_name: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TF_VAR_container_app_environment_id: ${{ vars.AZURE_CONTAINER_APP_ENVIRONMENT_ID }}
+      TF_VAR_email_alertes: ${{ vars.ALERT_EMAIL }}
+      TF_VAR_image: ghcr.io/efrei-st2dso/st2dso-2026-projet-groupe-5@${{ needs.image.outputs.digest || inputs.digest }}
+      TF_VAR_version_code: ${{ inputs.digest && format('retour-{0}', inputs.digest) || github.sha }}
+      TFSTATE_RG: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      TFSTATE_SA: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+      TFSTATE_CT: ${{ vars.TFSTATE_CONTAINER }}
+      DIGEST: ${{ needs.image.outputs.digest || inputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: scripts/installer-outils.sh conftest
+
+      # C12 : on ne déploie qu'une image signée par CE workflow, sur main. Une image poussée autrement
+      # (jeton GHCR volé, workflow d'une branche, cf. image-non-signee du TP 4) est refusée ici.
+      - name: C12 vérifier signature, SBOM et provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cosign verify "$IMAGE@$DIGEST" --certificate-identity "$SIGNATAIRE" --certificate-oidc-issuer "$EMETTEUR_OIDC" > /dev/null
+          cosign verify-attestation --type cyclonedx "$IMAGE@$DIGEST" --certificate-identity "$SIGNATAIRE" --certificate-oidc-issuer "$EMETTEUR_OIDC" > /dev/null
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/livraison.yml"
+          echo "Signature, SBOM et provenance vérifiées pour \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_DEPLOY }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Le plan est recalculé ici plutôt que transmis en artefact : un plan sauvegardé contient l'état,
+      # donc des valeurs sensibles, et les artefacts d'un dépôt public sont téléchargeables.
+      - name: C08 plan, Rego, puis apply
+        id: appliquer
+        run: |
+          scripts/terraform-init.sh
+          terraform -chdir=infra plan -input=false -lock-timeout=5m -out=tfplan
+          terraform -chdir=infra show -json tfplan > tfplan.json
+          conftest test tfplan.json -p policy
+          terraform -chdir=infra apply -input=false tfplan
+          echo "url=$(terraform -chdir=infra output -raw url)" >> "$GITHUB_OUTPUT"
+
+      - name: C13 vérifier la version servie
+        env:
+          URL: ${{ steps.appliquer.outputs.url }}
+        run: |
+          for _ in $(seq 1 30); do
+            version=$(curl -sf "$URL/health" | jq -r .version || true)
+            [ "$version" = "$TF_VAR_version_code" ] && break
+            sleep 10
+          done
+          [ "$version" = "$TF_VAR_version_code" ] || { echo "::error::La production sert « $version », attendu $TF_VAR_version_code"; exit 1; }
+          echo "Production : $URL sert $TF_VAR_version_code (image \`$DIGEST\`)" >> "$GITHUB_STEP_SUMMARY"

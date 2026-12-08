@@ -1,0 +1,11 @@
+# Exceptions aux contrôles C05, C09 et C14 (décision 1).
+# Chaque entrée a une justification et une date d'expiration de 14 jours au plus. Une fois la date passée,
+# Trivy ignore l'exception et le contrôle bloque de nouveau. Fichier relu par CODEOWNERS.
+#
+# Exemple :
+# vulnerabilities:
+#   - id: CVE-2026-12345
+#     paths: ["app/requirements.txt"]
+#     statement: "Fonction vulnérable non appelée (parseur XML absent du coffre). Correctif attendu en 2.3.1."
+#     expired_at: 2026-12-22
+vulnerabilities: []

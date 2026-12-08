@@ -1,0 +1,9 @@
+# C01 : la revue d'un propriétaire est obligatoire (règle de branche) sur ce qui définit la chaîne,
+# l'infrastructure et les exceptions. Le développeur ESN n'y figure pas : il propose, il n'approuve pas.
+*                    @bouboumako @Maxence02 @Yetapi
+/.github/            @bouboumako @Maxence02 @Yetapi
+/infra/              @bouboumako @Maxence02 @Yetapi
+/policy/             @bouboumako @Maxence02 @Yetapi
+/scripts/            @bouboumako @Maxence02 @Yetapi
+/.semgrep/           @bouboumako @Maxence02 @Yetapi
+/.trivyignore.yaml   @bouboumako @Maxence02 @Yetapi
