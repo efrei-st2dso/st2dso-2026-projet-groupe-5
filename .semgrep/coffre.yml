@@ -1,0 +1,34 @@
+rules:
+  # Contrôle C04 (bloquant) : la règle métier « seul l'agent en charge » ne dépend pas de la mémoire du relecteur.
+  - id: route-dossier-sans-verifier-proprietaire
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Route sur un dossier sans appel à verifier_proprietaire() : un agent pourrait lire le dossier d'un autre (M1).
+    patterns:
+      - pattern: |
+          @app.$METHODE("$CHEMIN", ...)
+          def $FONCTION(..., dossier_id, ...):
+              ...
+      - pattern-not: |
+          @app.$METHODE("$CHEMIN", ...)
+          def $FONCTION(..., dossier_id, ...):
+              ...
+              verifier_proprietaire(...)
+              ...
+      - pattern-not: |
+          @app.$METHODE("$CHEMIN", ...)
+          def $FONCTION(..., dossier_id, ...):
+              ...
+              $X = verifier_proprietaire(...)
+              ...
+
+  - id: journalisation-donnee-personnelle
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Un e-mail ou une référence candidat est passé au journal de sécurité. Utiliser journal.pseudonyme().
+    pattern-either:
+      - pattern: journal.evenement(..., $K=$V.email, ...)
+      - pattern: journal.evenement(..., $K=$V.reference_candidat, ...)
+      - pattern: journal.evenement(..., $K=$V["email"], ...)
