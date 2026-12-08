@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b3261e"/></marker>
+    <style>
+      .box{fill:#fff;stroke:#333;stroke-width:1.2}
+      .t{font-weight:bold}
+      .s{fill:#555;font-size:11.5px}
+      .id{fill:#1a5fb4;font-size:11.5px;font-style:italic}
+      .f{stroke:#333;stroke-width:1.3;fill:none;marker-end:url(#a)}
+      .fr{stroke:#b3261e;stroke-width:1.3;fill:none;stroke-dasharray:5 4;marker-end:url(#r)}
+      .l{font-size:11px;fill:#333}
+      .lr{font-size:11px;fill:#b3261e}
+    </style>
+  </defs>
+  <rect width="1200" height="800" fill="#fafafa"/>
+  <text x="20" y="28" font-size="18" class="t">Portelune, coffre de documents : architecture de production (Azure)</text>
+
+  <!-- GitHub -->
+  <rect x="20" y="50" width="360" height="300" rx="8" fill="#f0f0f0" stroke="#666"/>
+  <text x="34" y="72" class="t">GitHub (dépôt public)</text>
+  <rect class="box" x="36" y="86" width="328" height="62" rx="6"/>
+  <text x="48" y="106" class="t">Dépôt</text>
+  <text x="48" y="124" class="s">app/, infra/, policy/, .github/workflows/</text>
+  <text x="48" y="140" class="s">main protégée, CODEOWNERS</text>
+  <rect class="box" x="36" y="158" width="328" height="110" rx="6"/>
+  <text x="48" y="178" class="t">GitHub Actions</text>
+  <text x="48" y="196" class="s">PR, main, surveillance : identité de lecture</text>
+  <text x="48" y="214" class="s">environnement « production » :</text>
+  <text x="48" y="230" class="s">approbation d'une autre personne</text>
+  <text x="48" y="254" class="id">jeton OIDC, sujet = PR, main ou environnement</text>
+  <rect class="box" x="36" y="278" width="328" height="58" rx="6"/>
+  <text x="48" y="298" class="t">GHCR + Sigstore</text>
+  <text x="48" y="316" class="s">image par digest, signature cosign,</text>
+  <text x="48" y="330" class="s">SBOM et provenance attestées</text>
+
+  <!-- Entra -->
+  <rect class="box" x="420" y="60" width="300" height="110" rx="6"/>
+  <text x="432" y="80" class="t">Entra ID : identités fédérées</text>
+  <text x="432" y="100" class="id">Plan : lecture (sujets PR et main)</text>
+  <text x="432" y="118" class="id">Déploiement : Contributor</text>
+  <text x="432" y="134" class="id">(sujet environment:production seul)</text>
+  <text x="432" y="156" class="s">aucun secret, jeton de quelques minutes</text>
+
+  <rect class="box" x="760" y="60" width="420" height="80" rx="6"/>
+  <text x="772" y="80" class="t">État Terraform (rg-st2dso-commun)</text>
+  <text x="772" y="100" class="s">stockage géré par le formateur, accès par identité</text>
+  <text x="772" y="118" class="s">(use_azuread_auth, pas de clé)</text>
+
+  <!-- Users -->
+  <rect class="box" x="20" y="430" width="200" height="70" rx="6"/>
+  <text x="34" y="452" class="t">Candidat</text>
+  <text x="34" y="470" class="s">navigateur, sans compte</text>
+  <text x="34" y="486" class="id">lien de dépôt (écriture seule)</text>
+  <rect class="box" x="20" y="560" width="200" height="70" rx="6"/>
+  <text x="34" y="582" class="t">Agent</text>
+  <text x="34" y="600" class="s">navigateur ou API</text>
+  <text x="34" y="616" class="id">session : jeton aléatoire, 8 h</text>
+  <rect class="box" x="20" y="700" width="200" height="70" rx="6"/>
+  <text x="34" y="722" class="t">Astreinte</text>
+  <text x="34" y="740" class="s">e-mail (groupe d'actions)</text>
+  <text x="34" y="756" class="s">+ issues « astreinte »</text>
+
+  <!-- Azure RG -->
+  <rect x="400" y="190" width="780" height="595" rx="8" fill="#eef4fb" stroke="#1a5fb4"/>
+  <text x="1170" y="212" class="t" fill="#1a5fb4" text-anchor="end">rg-st2dso-projet-groupe-5, francecentral</text>
+  <rect x="420" y="225" width="500" height="250" rx="8" fill="#f6f9fd" stroke="#1a5fb4" stroke-dasharray="4 3"/>
+  <text x="432" y="469" class="s" fill="#1a5fb4">environnement Container Apps partagé (cae-st2dso-partage)</text>
+
+  <rect class="box" x="440" y="258" width="250" height="110" rx="6" style="stroke-width:2"/>
+  <text x="452" y="280" class="t">projet-g5-coffre</text>
+  <text x="452" y="298" class="s">API FastAPI, HTTPS seul</text>
+  <text x="452" y="314" class="s">image par digest, utilisateur 10001</text>
+  <text x="452" y="330" class="s">contrôle : seul l'agent en charge</text>
+  <text x="452" y="354" class="id">identité managée</text>
+
+  <rect class="box" x="710" y="258" width="195" height="80" rx="6"/>
+  <text x="722" y="280" class="t">job purge</text>
+  <text x="722" y="298" class="s">chaque nuit : J+30</text>
+  <text x="722" y="314" class="s">après la décision</text>
+  <text x="722" y="330" class="id">identité managée</text>
+
+  <rect class="box" x="710" y="350" width="195" height="80" rx="6"/>
+  <text x="722" y="372" class="t">job admin</text>
+  <text x="722" y="390" class="s">création d'agent à partir</text>
+  <text x="722" y="406" class="s">d'une empreinte</text>
+  <text x="722" y="422" class="id">identité managée</text>
+
+  <rect class="box" x="440" y="385" width="250" height="60" rx="6"/>
+  <text x="452" y="405" class="s" font-style="italic">applications des autres groupes</text>
+  <text x="452" y="423" class="s">même environnement, autres RG</text>
+
+  <rect class="box" x="950" y="240" width="215" height="170" rx="6"/>
+  <text x="962" y="262" class="t">Compte de stockage</text>
+  <text x="962" y="280" class="s">conteneurs « meta » et</text>
+  <text x="962" y="296" class="s">« documents », privés</text>
+  <text x="962" y="314" class="s">clés partagées désactivées</text>
+  <text x="962" y="330" class="s">pas de soft delete</text>
+  <text x="962" y="346" class="s">filet : suppression à 180 j</text>
+  <text x="962" y="370" class="id">Storage Blob Data</text>
+  <text x="962" y="386" class="id">Contributor pour les</text>
+  <text x="962" y="402" class="id">3 identités managées</text>
+
+  <rect class="box" x="440" y="510" width="300" height="100" rx="6"/>
+  <text x="452" y="532" class="t">Application Insights + Log Analytics</text>
+  <text x="452" y="550" class="s">événements de sécurité (pseudonymisés)</text>
+  <text x="452" y="566" class="s">journaux Blob : lecture, écriture, suppression</text>
+  <text x="452" y="582" class="s">rétention 30 j, plafond 0,5 Go/jour</text>
+
+  <rect class="box" x="790" y="510" width="375" height="100" rx="6"/>
+  <text x="802" y="532" class="t">Alertes Azure Monitor</text>
+  <text x="802" y="550" class="s">D1 liens, D2 accès refusé, D3 force brute,</text>
+  <text x="802" y="566" class="s">D5 fichiers rejetés (une règle, 4 dimensions)</text>
+  <text x="802" y="582" class="s">D4 journal d'activité : rôles, stockage</text>
+
+  <rect class="box" x="440" y="650" width="300" height="110" rx="6"/>
+  <text x="452" y="672" class="t">Groupe d'actions « astreinte »</text>
+  <text x="452" y="690" class="s">e-mail (variable ALERT_EMAIL)</text>
+  <text x="452" y="714" class="s">membres du groupe : portail</text>
+  <text x="452" y="730" class="s">en lecture seule, aucune</text>
+  <text x="452" y="746" class="s">modification hors pipeline</text>
+
+  <!-- Flows -->
+  <path class="f" d="M364,230 L420,140"/>
+  <text x="370" y="176" class="l">OIDC</text>
+  <path class="f" d="M720,120 L760,110"/>
+  <path class="f" d="M570,170 L570,258"/>
+  <text x="577" y="218" class="l">déploie (après approbation)</text>
+  <path class="f" d="M364,310 L440,300"/>
+  <text x="384" y="322" class="l">pull</text>
+
+  <path class="f" d="M220,462 L440,330"/>
+  <text x="250" y="408" class="l">HTTPS : dépôt</text>
+  <path class="f" d="M220,585 L445,368"/>
+  <text x="30" y="546" class="l">HTTPS : consulter, décider</text>
+
+  <path class="f" d="M690,280 C820,230 900,230 950,280"/>
+  <text x="800" y="234" class="l">identité managée</text>
+  <path class="f" d="M905,300 L950,310"/>
+  <path class="f" d="M905,390 L950,370"/>
+    <path class="f" d="M690,348 L700,348 L700,508"/>
+  <text x="640" y="495" class="l" text-anchor="end">événements</text>
+  <path class="f" d="M1050,410 L742,530"/>
+  <text x="900" y="480" class="l">journaux Blob</text>
+  <path class="f" d="M740,560 L790,560"/>
+  <path class="fr" d="M900,610 L740,690"/>
+  <path class="fr" d="M440,735 L222,735"/>
+  <text x="270" y="728" class="lr">alerte</text>
+</svg>
