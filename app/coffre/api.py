@@ -205,6 +205,15 @@ def lire_document(
     )
 
 
+@app.get("/dossiers/{dossier_id}/export")
+def exporter_dossier(dossier_id: str, agent_id: str = Depends(agent_courant), s: Stockage = Depends(stockage)):
+    """Export du dossier pour le service juridique."""
+    dossier = s.lire("dossiers/" + dossier_id)
+    if dossier is None:
+        raise HTTPException(404, "Dossier introuvable")
+    return {**_vue(dossier), "documents": s.lister_documents(dossier_id + "/")}
+
+
 @app.post("/dossiers/{dossier_id}/decision")
 def decider(
     dossier_id: str,
