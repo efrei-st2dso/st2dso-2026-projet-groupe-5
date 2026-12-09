@@ -131,13 +131,18 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
-      - run: scripts/installer-outils.sh conftest
+      - run: scripts/installer-outils.sh conftest trivy
       - run: terraform -chdir=infra fmt -check -recursive
       - run: conftest verify -p policy
       # Bloquant : les résultats déjà triés sont annotés #checkov:skip avec leur justification dans le code.
       - run: |
           pip install checkov==3.4.14
           checkov -d infra --framework terraform --compact --quiet
+      # TP 3 : Checkov a raté https_traffic_only_enabled (attribut renommé en azurerm v4), Trivy l'a vu.
+      # Ici Trivy a trouvé AZU-0061 que Checkov ignorait. Bloquant à partir de HIGH, le reste affiché.
+      - run: |
+          trivy config --severity HIGH,CRITICAL --exit-code 1 infra
+          trivy config --severity LOW,MEDIUM --exit-code 0 infra
       - if: env.MEME_DEPOT == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:

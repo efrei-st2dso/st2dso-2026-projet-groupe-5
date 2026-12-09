@@ -22,12 +22,12 @@ C, B, B.
   - tests, dont la matrice d'autorisation ;
   - Semgrep `ERROR` ;
   - CVE critique corrigeable (dépendances et image) ;
-  - résultat Checkov non trié ;
+  - résultat Checkov non trié, Trivy config HIGH ou plus ;
   - règle Rego ;
   - zizmor moyen ou plus ;
   - approbations manquantes ;
   - signature invalide.
-- **Exceptions** : `.trivyignore.yaml` avec `expired_at` à 14 jours au plus, annotations `#checkov:skip` justifiées. Les deux sont sous CODEOWNERS.
+- **Exceptions** : `.trivyignore.yaml` avec `expired_at` à 14 jours au plus, annotations `#checkov:skip` et `#trivy:ignore` justifiées, le tout sous CODEOWNERS. Une CVE n'est acceptée qu'après la grille de tri du TP 2 : exploitable dans le coffre tel qu'il est utilisé ? Corriger, accepter ou reporter, et pourquoi. Au TP 2, sur 12 CVE triées, 9 n'étaient pas exploitables mais toutes se corrigeaient par une simple mise à jour. Corriger reste le cas normal ; l'exception doit le rester.
 - **Chronologie E4 visée** :
   - détection en 6 h au plus (C14) ;
   - PR Dependabot ou correctif en 24 h ;
@@ -37,7 +37,7 @@ C, B, B.
 
 ### Options écartées et pourquoi
 
-- **Tout bloquer** : les `WARNING` Semgrep génériques et plusieurs règles Checkov (endpoint privé impossible dans l'environnement partagé) bloqueraient sans solution. L'équipe désactiverait le contrôle.
+- **Tout bloquer** : au TP 3, Checkov sortait 14 échecs dont une bonne part de bruit dans l'environnement partagé (endpoint privé, clé client, GRS). Ici, 8 résultats sur 8 étaient soit impossibles à corriger dans notre contexte, soit déjà couverts autrement. Bloquer sans tri aurait figé la chaîne, et l'équipe aurait désactivé le contrôle.
 - **Rien bloquer** : E1 et E4 dépendraient de la bonne volonté de chacun.
 - **Une seule revue** : celui qui fusionne déclencherait aussi le déploiement.
 - **Fusion automatique des PR Dependabot** : un robot seul ferait arriver du code en production. Nous lisons E1 strictement.
@@ -71,6 +71,8 @@ Deux identités fédérées sont fournies :
 
 Il reste à décider comment nous les utilisons et quels secrets l'application elle-même doit avoir. Le dépôt est public, et le développeur ESN peut modifier un workflow dans sa branche.
 
+Le TP 2 nous a montré le coût d'une fuite : une clé de compte de stockage commitée dans `settings.py`. Elle donnait un accès complet à tous les conteneurs en contournant l'API. La supprimer dans un commit suivant ne suffisait pas, parce que l'historique Git est immuable. Il a fallu la faire tourner et auditer les accès.
+
 ### Options étudiées
 
 - **Pipeline.** A : secret client d'un principal de service dans les secrets GitHub. B : identité de déploiement utilisée partout. C : identité de lecture partout sauf dans le seul job `production`, protégé par C11.
@@ -83,7 +85,8 @@ Il reste à décider comment nous les utilisons et quels secrets l'application e
 
 C et c.
 - Un workflow modifié dans une branche, ou une PR, ne peut obtenir que l'identité de lecture. L'environnement `production` n'accepte que `main` et une approbation.
-- La règle R4 bloque toute réactivation des clés de stockage.
+- Leçon du TP 2 : une clé qui n'existe pas ne peut pas fuir. Les clés du compte de stockage sont désactivées (`shared_access_key_enabled = false`), et la règle R4 bloque leur réactivation.
+- Si un secret fuit malgré tout, on suit la procédure du TP 2 : révoquer, auditer les journaux d'accès depuis la date du commit, ajouter l'empreinte Gitleaks à `.gitleaksignore` sans réécrire l'historique.
 - Il n'y a pas de clé de session : les sessions sont des jetons aléatoires dont seule l'empreinte est stockée.
 - Le plan Terraform est recalculé dans le job de production au lieu d'être publié en artefact, parce qu'un plan sauvegardé contient l'état.
 
@@ -113,7 +116,12 @@ C et c.
 
 ### Contexte
 
-Portelune doit pouvoir dire quel code, quelles dépendances et quel pipeline ont produit la version en production. L'environnement Container Apps partagé n'offre aucun contrôle de signature côté plateforme. Le TP 4 a montré qu'un tag `latest` peut être remplacé par une image non officielle.
+Portelune doit pouvoir dire quel code, quelles dépendances et quel pipeline ont produit la version en production. L'environnement Container Apps partagé n'offre aucun contrôle de signature côté plateforme.
+
+Au TP 4, `image-non-signee` a déplacé `latest` vers `sha256:4478d3…`, qui répondait `"version": "non-officielle"`, et le pipeline du TP 3 l'aurait déployée sans rien vérifier. Nous avions corrigé avec `cosign verify` puis un déploiement par digest. Le projet reprend ce montage et comble trois limites que nous avions relevées :
+- le SBOM n'était qu'un artefact de run, qui expire au bout de 90 jours ;
+- les empreintes des outils étaient vérifiées contre un fichier téléchargé **sur la même release**, qu'un attaquant capable de remplacer le binaire pouvait remplacer aussi ;
+- rien ne vérifiait l'image **après** le déploiement.
 
 ### Options étudiées
 
@@ -130,6 +138,11 @@ C. Pour répondre à la question de Portelune :
 
 `/health` affiche le SHA, et C13 vérifie qu'il correspond. La règle R5 refuse tout plan dont l'image n'est pas `ghcr.io/…@sha256:…`.
 
+Pour les trois limites du TP 4 :
+- la SBOM est **attestée** sur le digest et reste consultable tant que l'image existe ;
+- les empreintes SHA-256 des outils sont écrites dans `scripts/installer-outils.sh`, donc relues en PR ;
+- C14 revérifie la signature de l'image servie toutes les 6 h.
+
 ### Options écartées et pourquoi
 
 - **A** : un tag se déplace, c'est exactement le scénario `image-non-signee`.
@@ -139,6 +152,8 @@ C. Pour répondre à la question de Portelune :
 
 - Sans contrôle côté plateforme, une identité Contributor (déploiement ou formateur) peut encore changer l'image directement dans Azure. Nous le **détectons** en 6 h au plus (C14), nous ne l'**empêchons** pas.
 - La provenance prouve quel pipeline a produit l'image, pas que ce pipeline était sain : C01 et C06 couvrent ce cas.
+- Comme vu au TP 4, la signature sans clé publie dans Rekor le dépôt, le workflow, la branche et le commit. C'est sans conséquence ici, puisque le dépôt est déjà public.
+- L'épinglage par SHA protège d'un tag déplacé (cas tj-actions), pas d'une version piégée dès sa publication (cas xz). Une PR Dependabot est donc relue comme du code, jamais fusionnée automatiquement.
 
 ### Si l'hypothèse change
 
@@ -148,7 +163,7 @@ C. Pour répondre à la question de Portelune :
 ### Trace (commit ou run)
 
 - Run de livraison avec signature, SBOM et provenance : _lien_
-- Run où C12 refuse une image publiée par `image-non-signee` : _lien_
+- Run `livraison` lancé avec le digest d'une image non signée (mode retour arrière) et refusé par C12 : _lien_
 
 ## 4. Plateforme et données (décision libre)
 
@@ -178,8 +193,8 @@ B, c, ii.
 
 ### Risque accepté
 
-- Environnement partagé avec les autres groupes : pas de réseau privé, et une erreur de configuration chez eux reste possible.
-- Stockage LRS : un incident de centre de données peut faire perdre des documents, que le candidat redéposera.
+- Environnement partagé avec les autres groupes : pas de réseau privé (même constat qu'au TP 3, où l'endpoint privé était incompatible avec `cae-st2dso-partage`), et une erreur de configuration chez eux reste possible.
+- Stockage LRS, comme au TP 3 : un incident de centre de données peut faire perdre des documents, que le candidat redéposera.
 - Sans base de données, la liste des dossiers est parcourue entièrement. C'est acceptable à l'échelle d'une agence (quelques centaines de dossiers), pas au-delà.
 
 ### Si l'hypothèse change
@@ -205,15 +220,15 @@ E6 : une attaque est détectée **et** une personne est prévenue. E5 : une modi
 
 ### Choix
 
-C. L'application journalise des événements sans donnée personnelle (pseudonymes), ce qu'une règle Semgrep vérifie.
+C. Nous reprenons la golden rule GR11 du TP 1 (toute action sensible est journalisée, ASVS 16.3.1). Nous y ajoutons ce que la passe LINDDUN a fait ressortir (M11) : aucune donnée personnelle dans les journaux. Les e-mails sont remplacés par des pseudonymes, et une règle Semgrep le vérifie.
 
 | Détection | Signal | Seuil | Menace |
 |---|---|---|---|
-| D1 | `depot_jeton_invalide` | 20 en 10 min, même IP | M11 |
+| D1 | `depot_jeton_invalide` | 20 en 10 min, même IP | M12 |
 | D2 | `acces_refuse_dossier` | **1** : l'interface ne le provoque jamais | M1 |
-| D3 | `connexion_echouee` | 10 en 10 min, même IP | M13 |
+| D3 | `connexion_echouee` | 10 en 10 min, même IP | M14 |
 | D4 | Attribution de rôle, modification du stockage ou de sa rétention (journal d'activité) | 1 | M8, M9 |
-| D5 | `fichier_rejete` | 10 en 10 min, même IP | M12 |
+| D5 | `fichier_rejete` | 10 en 10 min, même IP | M13 |
 
 - D1 à D5 sont une seule règle de requête découpée par dimension : une alerte par détection, pour le coût d'une seule règle.
 - E5 est couvert deux fois : la dérive nocturne (C16) dit **quoi**, D4 dit **qui** et **quand**.
@@ -228,7 +243,9 @@ C. L'application journalise des événements sans donnée personnelle (pseudonym
 
 - Une attaque lente ou distribuée sous les seuils passe.
 - D4 notifie aussi les changements faits par le pipeline. On rapproche chaque e-mail d'un run, et une notification sans run correspondant est une modification manuelle.
-- C19 envoie de vraies alertes, identifiables par l'agent utilisateur `c21-test-detection`.
+- C19 envoie de vraies alertes, identifiables par l'agent utilisateur `c19-test-detection`.
+- L'adresse IP est journalisée : c'est une donnée personnelle, gardée 30 jours parce que D1, D3 et D5 en dépendent.
+- Le pseudonyme est une empreinte non salée : il est retrouvable pour qui connaît déjà l'e-mail. Il empêche la lecture directe, pas la corrélation.
 
 ### Si l'hypothèse change
 

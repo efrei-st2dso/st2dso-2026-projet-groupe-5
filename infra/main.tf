@@ -19,6 +19,8 @@ locals {
 
 # --- Stockage : métadonnées (JSON) et documents ---------------------------------------------------
 
+# Trivy config (TP 3 : deux scanners croisés) : AZU-0012 est le même constat que CKV_AZURE_59, accepté.
+#trivy:ignore:AZU-0012
 resource "azurerm_storage_account" "coffre" {
   # Résultats Checkov triés (docs/projet/chaine.md, tableau Résultats). Toute exception passe par CODEOWNERS.
   #checkov:skip=CKV_AZURE_59:Accès réseau public requis, l'environnement Container Apps partagé n'est pas dans notre VNet. Compensé par R4 (aucune clé) et l'accès par identité.
@@ -34,8 +36,10 @@ resource "azurerm_storage_account" "coffre" {
   account_replication_type = "LRS"
   min_tls_version          = "TLS1_2"
 
-  https_traffic_only_enabled      = true
-  allow_nested_items_to_be_public = false
+  https_traffic_only_enabled = true
+  # Trouvé par Trivy (AZU-0061), pas par Checkov : double chiffrement au repos, sans coût.
+  infrastructure_encryption_enabled = true
+  allow_nested_items_to_be_public   = false
   # E2 : aucune clé de compte ni SAS de compte. Seules les identités Entra ID accèdent aux données.
   shared_access_key_enabled       = false
   default_to_oauth_authentication = true

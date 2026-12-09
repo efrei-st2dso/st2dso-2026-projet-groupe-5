@@ -29,10 +29,10 @@ jobs:
         run: |
           url="https://$(az containerapp show -n projet-g5-coffre -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)"
           for i in $(seq 1 25); do
-            curl -s -o /dev/null -A "c21-test-detection" "$url/depot/test-detection-$RANDOM$RANDOM$i"
+            curl -s -o /dev/null -A "c19-test-detection" "$url/depot/test-detection-$RANDOM$RANDOM$i"
           done
           for _ in $(seq 1 12); do
-            curl -s -o /dev/null -A "c21-test-detection" -H 'Content-Type: application/json' \
+            curl -s -o /dev/null -A "c19-test-detection" -H 'Content-Type: application/json' \
               -d '{"email":"test-detection@portelune.invalid","mot_de_passe":"faux"}' "$url/auth/connexion"
           done
           echo "DEBUT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
