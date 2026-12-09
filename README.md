@@ -30,7 +30,7 @@ uvicorn coffre.api:app --reload          # stockage en mémoire, documentation s
 
 1. **Variable** `ALERT_EMAIL` (Settings → Secrets and variables → Actions) : adresse de l'astreinte.
 2. **Environnement** `production` (Settings → Environments) :
-   - « Required reviewers » : les trois développeurs internes ;
+   - « Required reviewers » : les membres du groupe (équipe `groupe-5`) ;
    - « Prevent self-review » coché ;
    - « Deployment branches » limité à `main`.
 3. **Ruleset** sur `main` :
