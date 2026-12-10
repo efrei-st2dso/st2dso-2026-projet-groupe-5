@@ -1,6 +1,6 @@
 # Image de base épinglée par digest (python:3.12.16-slim), comme dans le workflow du formateur.
 # Dependabot propose la mise à jour du digest (.github/dependabot.yml).
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15.0-slim@sha256:f5b92f2a669a4c347044f29367f31983280b648250ca94dea66f98c53bc87e58
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
