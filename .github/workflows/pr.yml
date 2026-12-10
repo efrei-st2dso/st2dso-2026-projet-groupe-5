@@ -159,7 +159,9 @@ jobs:
         run: |
           source scripts/image-en-production.sh
           scripts/terraform-init.sh
-          terraform -chdir=infra plan -input=false -lock-timeout=5m -out=tfplan
+          # Identité de lecture : pas de refresh, elle n'a pas le droit listSecrets des Container Apps.
+          # Le job production (DEPLOY) refait un plan complet avec refresh et repasse Rego avant l'apply.
+          terraform -chdir=infra plan -input=false -lock-timeout=5m -refresh=false -out=tfplan
           terraform -chdir=infra show -json tfplan > tfplan.json
           conftest test tfplan.json -p policy
           { echo '### Plan Terraform'; echo '```'; terraform -chdir=infra show -no-color tfplan | tail -n 60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
