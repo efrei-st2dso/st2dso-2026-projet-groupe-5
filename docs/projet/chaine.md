@@ -68,23 +68,6 @@ Sinon il **alerte**. Ce qui change sans commit (bases de CVE, état réel de l'i
 | C20 Journal de diagnostic Blob (lectures, écritures, suppressions) | Exploitation | Lecture de document qui ne passerait pas par l'API | Journal, consulté en investigation | Trace d'accès aux données personnelles |
 | C21 Job `purge` chaque nuit, et règle de cycle de vie de 180 jours en filet | Exploitation | Document dont la décision date de plus de 30 jours | Périodique | Règle de rétention de l'énoncé (M10) |
 
-### Budget de minutes
-
-Budget communiqué en séance : **___ min**. Durées **mesurées** sur les runs du 10/12 (chaque job est arrondi à la minute supérieure) :
-
-| Flux | Run de référence | Min. par run | Runs par mois | Total |
-|---|---|---|---|---|
-| PR (`pr.yml`, 7 jobs) | [pr #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48433895251) | 8 | ~40 | ~320 |
-| Livraison (`livraison.yml`) | [livraison #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48441981204) | 5 à 6 | ~12 | ~70 |
-| C14 toutes les 6 h | [surveillance #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48442716765) | 1 | 90 | ~90 |
-| C14 + C16 la nuit | [surveillance #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48442716765) | 2 | 30 | ~60 |
-| C19 hebdomadaire | [test-detection #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48437527508) | 7 | 4 | ~28 |
-
-Soit environ **570 minutes par mois**. Si le budget est dépassé, on réduit dans cet ordre :
-1. C14 passe à 12 h (la marge sur E4 baisse de 6 h) ;
-2. C07 et C08 sont regroupés avec C02 dans un même job ;
-3. C09 ne tourne plus en PR, seulement sur `main`.
-
 ### Résultats
 
 | Résultat | Contrôle | Corrigé ou accepté | Justification | Lien |

@@ -52,7 +52,6 @@ C, B, B.
 ### Si l'hypothèse change
 
 - **72 h deviennent 24 h** : C14 passe toutes les heures et l'astreinte devient « en poste ».
-- **Le budget de minutes est divisé par deux** : C14 à 12 h et regroupement des jobs de PR. Rien de bloquant n'est retiré.
 - **Le développeur ESN devient interne** : il rejoint CODEOWNERS et la rotation, sans autre changement.
 
 ### Trace (commit ou run)

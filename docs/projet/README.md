@@ -3,7 +3,7 @@
 | Fichier | Contenu |
 |---|---|
 | `menaces.md` | Périmètre et menaces retenues (STRIDE, LINDDUN, grille V × I) |
-| `chaine.md` | Architecture, contrôles C01 à C21, budget de minutes, résultats |
+| `chaine.md` | Architecture, contrôles C01 à C21, résultats |
 | `decisions.md` | Les 5 décisions, avec options, risque accepté et trace |
 | `architecture.svg` | Schéma de l'infrastructure en production |
 | `soutenance.pdf` | Support de présentation (5 min), à déposer avant le 10/12 à 9 h 10 |
