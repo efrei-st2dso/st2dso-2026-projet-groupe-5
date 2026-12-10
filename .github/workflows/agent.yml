@@ -40,8 +40,23 @@ jobs:
           conteneur="properties.template.containers[0]"
           image=$(az containerapp job show -n projet-g5-admin -g "$RG" --query "$conteneur.image" -o tsv)
           stockage=$(az containerapp job show -n projet-g5-admin -g "$RG" --query "$conteneur.env[?name=='STORAGE_ACCOUNT_URL'].value | [0]" -o tsv)
-          # La surcharge remplace le conteneur du job : on repasse aussi sa configuration de stockage.
-          az containerapp job start -n projet-g5-admin -g "$RG" --container-name admin --image "$image" \
+          # La surcharge remplace tout le conteneur du job : on repasse sa commande et sa configuration de
+          # stockage, sinon l'image démarre l'API au lieu de coffre.admin.
+          execution=$(az containerapp job start -n projet-g5-admin -g "$RG" --container-name admin --image "$image" \
+            --command "python" "-m" "coffre.admin" \
             --env-vars "STOCKAGE=azure" "STORAGE_ACCOUNT_URL=$stockage" \
               "ADMIN_COMMANDE=creer-agent" "ADMIN_EMAIL=$EMAIL" "ADMIN_EMPREINTE=$EMPREINTE" \
-            --query name -o tsv
+            --query name -o tsv)
+          echo "Exécution : $execution"
+          # Le run ne réussit que si le job a réellement créé le compte.
+          for _ in $(seq 1 30); do
+            statut=$(az containerapp job execution show -n projet-g5-admin -g "$RG" \
+              --job-execution-name "$execution" --query properties.status -o tsv)
+            echo "Statut : $statut"
+            case "$statut" in
+              Succeeded) exit 0 ;;
+              Failed|Degraded|Stopped) echo "::error::Le job admin a échoué ($statut)"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Le job admin n'a pas terminé en 5 minutes"; exit 1
