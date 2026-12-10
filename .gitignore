@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+infra/.terraform/
+infra/.terraform.lock.hcl.bak
+*.tfplan
+tfplan
+tfplan.json
+derive.txt
+sbom.cdx.json

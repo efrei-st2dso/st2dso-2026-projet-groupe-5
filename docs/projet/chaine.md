@@ -2,20 +2,101 @@
 
 ## Architecture de l'infrastructure en production
 
-Image de l'architecture au format PNG ou SVG, déposée dans `docs/projet/`.
+![Architecture de l'infrastructure en production](architecture.svg)
 
-![Architecture de l'infrastructure en production](architecture.png)
+**Identités.** Aucune n'a de secret.
+
+| Identité | Utilisée par | Droits | Comment elle est obtenue |
+|---|---|---|---|
+| Plan (`AZURE_CLIENT_ID_PLAN`) | Jobs de PR, de `main`, surveillance, test de détection | Lecture du resource group, état Terraform | Jeton OIDC, sujet `pull_request` ou `ref:refs/heads/main` |
+| Déploiement (`AZURE_CLIENT_ID_DEPLOY`) | Jobs `environment: production` seulement | Contributor sur le resource group, rôles Blob | Jeton OIDC, sujet `environment:production` |
+| Identité managée de `projet-g5-coffre`, `purge`, `admin` | Application et jobs | Storage Blob Data Contributor sur le compte du coffre | Attribuée par Terraform, aucune clé |
+| `GITHUB_TOKEN` | Publication GHCR, signature | Écriture du package, le temps du job | Éphémère |
+
+Les membres du groupe ont le portail Azure en lecture seule. Le compte de stockage refuse les clés partagées (`shared_access_key_enabled = false`) : seule une identité Entra ID lit les documents.
 
 ## Chaîne, du commit à l'exploitation
+
+```mermaid
+flowchart LR
+  subgraph PR["Pull request : identité de lecture au mieux"]
+    C02[C02 Gitleaks] --- C03[C03 tests + matrice d'autorisation] --- C04[C04 Semgrep] --- C05[C05 Trivy dépendances]
+    C06[C06 zizmor] --- C07[C07 Checkov] --- C08[C08 Rego sur le plan] --- C09a[C09 Trivy image]
+  end
+  PR -->|C01 revue d'un autre + CODEOWNERS| MAIN[main]
+  MAIN --> IMG[build] --> C09[C09 Trivy] --> C10[C10 signature, SBOM, provenance] --> GHCR[(GHCR par digest)]
+  GHCR --> PLAN[plan + C08 Rego]
+  PLAN --> C11{C11 approbation production par une autre personne}
+  C11 --> C12[C12 vérification signature] --> APPLY[terraform apply] --> C13[C13 version servie]
+  C13 -.-> OPS["Exploitation : C14 image prod 6 h, C15 Dependabot, C16 dérive, C17 D4, C18 D1-D5, C19 test de détection, C20 journal Blob, C21 purge J+30"]
+```
+
+### Notre règle de placement
+
+Un contrôle **bloque** seulement si les trois conditions sont réunies :
+1. son résultat est fiable ;
+2. le développeur peut corriger lui-même ;
+3. laisser passer viole une exigence.
+
+Sinon il **alerte**. Ce qui change sans commit (bases de CVE, état réel de l'infra, efficacité des alertes) tourne en **périodique**. Une exception est écrite dans le code, à côté de ce qu'elle concerne, et relue par CODEOWNERS :
+- `.trivyignore.yaml`, avec `expired_at` à 14 jours au plus ;
+- annotations `#checkov:skip`, avec leur justification.
 
 ### Contrôles
 
 | Contrôle | Étape | Ce qu'il détecte | Bloque, alerte ou périodique | Pourquoi |
 |---|---|---|---|---|
-| | | | | |
+| C01 Règles de `main` : PR obligatoire, 1 approbation d'un autre, revue CODEOWNERS, approbation du dernier push, contrôles C02 à C09 requis, aucun contournement | Merge | Code non relu, modification après approbation | Bloque | E1. Le développeur ESN propose, il n'approuve pas |
+| C02 Gitleaks sur tout l'historique | PR | Secret commité | Bloque | E2. TP 2 : une clé supprimée par un commit suivant reste lisible dans l'historique. Il faut bloquer **avant** le push, d'autant que le dépôt est public |
+| C03 Tests, dont la matrice d'autorisation : chaque route `/dossiers/{id}` appelée par le propriétaire, un autre agent, sans session et avec un jeton de dépôt. Le test échoue aussi si une nouvelle route n'est pas dans la matrice | PR | Agent qui lit le dossier d'un autre (M1), lien de dépôt qui donnerait accès en lecture | Bloque | M1 est notre risque applicatif n°1, invisible pour un scanner générique |
+| C04 Semgrep : règles maison (`verifier_proprietaire()` obligatoire, pas de donnée personnelle dans le journal) et règles `ERROR` du jeu Python | PR | Route sans contrôle d'accès, injection, donnée personnelle journalisée | Bloque sur `ERROR`, affiche les `WARNING` | Les règles maison sont précises. Les `WARNING` génériques sont trop bruyantes pour bloquer |
+| C05 Trivy sur `requirements.txt` (toutes les dépendances, transitives comprises, verrouillées avec empreintes) | PR | CVE dans une dépendance | Bloque si critique **et** corrigeable, affiche les hautes | E4. TP 4 : le SBOM comptait 156 composants pour 12 lignes dans `requirements.txt`. Nous verrouillons donc les 56 dépendances Python réelles, pas seulement les directes |
+| C06 zizmor sur `.github/workflows/` | PR | Injection de template, action non épinglée, permissions trop larges | Bloque à partir de la sévérité moyenne | Le pipeline est une cible (M3, M5), absent de notre threat model du TP 1 (critique C11), et le dépôt est public |
+| C07 Checkov **et** Trivy config sur `infra/` | PR | Configuration dangereuse connue | Checkov : bloque sur tout résultat non trié. Trivy : bloque à partir de HIGH | TP 3 : chaque scanner a vu ce que l'autre ratait (Checkov avait raté `https_traffic_only_enabled`). Ici, Trivy a trouvé AZU-0061. Les résultats acceptés sont annotés dans le code |
+| C08 Conftest : règles Rego R1 à R7 sur le **plan** | PR, plan, avant apply | Stockage public, TLS, HTTP (R1-R3, reprises du TP 3), clé de stockage (R4), image hors registre ou sans digest (R5), absence de rétention (R6), rôle trop large (R7) | Bloque | E5. Conclusion du TP 3 : nos exigences non négociables deviennent des règles déterministes sur le plan réel, indépendantes des noms d'attributs que cherchent les scanners |
+| C09 Trivy sur l'image construite, en PR et sur `main` | PR, build | CVE de l'image, OS de base compris | Bloque si critique et corrigeable | C05 ne voit pas les paquets de l'image de base |
+| C10 Signature cosign sans clé, SBOM CycloneDX attestée, provenance SLSA GitHub | Build | (Preuve) qui a produit l'image, avec quoi | Bloque si une étape échoue | E3. Au TP 4, le SBOM n'était qu'un artefact de run (90 jours). Ici, il est attesté et lié au digest |
+| C11 Environnement GitHub `production` : approbateurs internes, « Prevent self-review », branche `main` seule | Avant déploiement | Déploiement voulu par une seule personne | Bloque | E1. C'est aussi la seule porte vers l'identité de déploiement |
+| C12 `cosign verify` et `gh attestation verify` sur le digest, juste avant `apply` | Déploiement | Image non signée par `livraison.yml` sur `main` (M4) | Bloque | E1 et E3. Reprend le TP 4 (identité = dépôt + workflow + branche) et déploie le digest vérifié, pas un tag (fenêtre TOCTOU) |
+| C13 `/health` doit renvoyer le SHA déployé | Après déploiement | Déploiement partiel ou image différente | Bloque (run rouge) | Ferme la boucle E3 côté service |
+| C14 Toutes les 6 h : signature de l'image **réellement** servie, puis Trivy avec la base du jour | Exploitation | Image remplacée hors pipeline, CVE publiée après le déploiement | Périodique, issue `astreinte` | E4 : les 72 h commencent à la publication, pas au prochain commit |
+| C15 Dependabot (pip, Docker, Actions, Terraform) | Exploitation | Version corrigée disponible | Périodique, ouvre une PR | Fournit le correctif, qui repasse toute la chaîne |
+| C16 `terraform plan -detailed-exitcode` chaque nuit | Exploitation | Écart entre le code et Azure | Périodique, issue si code 2 | E5 seconde moitié |
+| C17 Alertes du journal d'activité (D4) : attribution de rôle, modification du compte de stockage ou de sa rétention | Exploitation | Changement sensible, manuel ou non | Alerte e-mail | Complète C16 : qui et quand, sans attendre la nuit |
+| C18 Règle d'alerte D1, D2, D3, D5 sur Application Insights | Exploitation | Énumération de liens, accès refusé à un dossier, force brute, fichiers piégés | Alerte e-mail | E6 |
+| C19 Test de détection : attaque simulée D1 et D3, puis vérification de l'événement **et** de l'alerte | Exploitation | Détection ou notification cassée | Périodique (hebdo), run rouge | E6 : une alerte jamais testée n'est qu'une hypothèse |
+| C20 Journal de diagnostic Blob (lectures, écritures, suppressions) | Exploitation | Lecture de document qui ne passerait pas par l'API | Journal, consulté en investigation | Trace d'accès aux données personnelles |
+| C21 Job `purge` chaque nuit, et règle de cycle de vie de 180 jours en filet | Exploitation | Document dont la décision date de plus de 30 jours | Périodique | Règle de rétention de l'énoncé (M10) |
+
+### Budget de minutes
+
+Budget communiqué en séance : **___ min**. Estimation, à remplacer par les durées mesurées (chaque job est arrondi à la minute supérieure) :
+
+| Flux | Jobs | Min. par run | Runs par mois | Total |
+|---|---|---|---|---|
+| PR (`pr.yml`) | 7 jobs parallèles | ~12 | ~40 | ~480 |
+| Livraison (`livraison.yml`) | image, plan, production | ~8 | ~12 | ~100 |
+| C14 | 1 job, 4 fois par jour | ~2 | 120 | ~240 |
+| C16 | 1 job | ~2 | 30 | ~60 |
+| C19 | 1 job | ~6 | 4 | ~25 |
+
+Si le budget est dépassé, on réduit dans cet ordre :
+1. C14 passe à 12 h (la marge sur E4 baisse de 6 h) ;
+2. C07 et C08 sont regroupés avec C02 dans un même job ;
+3. C09 ne tourne plus en PR, seulement sur `main`.
 
 ### Résultats
 
 | Résultat | Contrôle | Corrigé ou accepté | Justification | Lien |
 |---|---|---|---|---|
-| | | | | |
+| CKV2_AZURE_21 : lectures Blob non journalisées | C07 | Corrigé | Paramètre de diagnostic `StorageRead/Write/Delete` vers Log Analytics (C20). Checkov ne le reconnaît pas, d'où l'annotation qui renvoie au correctif | _commit_ |
+| CKV2_AZURE_38 : soft delete désactivé | C07 | Accepté | Volontaire : le soft delete garderait les documents après J+30 (M10) | _commit_ |
+| CKV_AZURE_59, CKV2_AZURE_33 : accès réseau public, pas d'endpoint privé | C07 | Accepté | L'environnement Container Apps partagé n'est pas dans notre réseau. Compensé par R4 (aucune clé) et l'accès par identité seule | _commit_ |
+| CKV_AZURE_206 : stockage LRS | C07 | Accepté | Documents transitoires, le candidat peut redéposer. Budget commun | _commit_ |
+| CKV2_AZURE_1 : pas de clé gérée par le client | C07 | Accepté | Une clé client imposerait la purge protection du Key Vault, qui bloquerait la suppression du projet | _commit_ |
+| CKV_AZURE_33 : journalisation Queue | C07 | Accepté (faux positif) | Aucune file Queue n'est utilisée | _commit_ |
+| AZU-0061 : pas de double chiffrement au repos (Trivy seul, Checkov ne le signale pas) | C07 | Corrigé | `infrastructure_encryption_enabled = true`, sans coût. Confirme la conclusion du TP 3 sur le croisement des scanners | _commit_ |
+| AZU-0012 (CRITICAL) : règles réseau absentes | C07 | Accepté | Même constat que CKV_AZURE_59, annoté `#trivy:ignore` avec renvoi à la justification | _commit_ |
+| AZU-0057 (MEDIUM) : journalisation du compte, AZU-0058 (LOW) : pas de GRS | C07 | Accepté (affiché, non bloquant) | AZU-0057 vise la journalisation classique des files. Les journaux Blob passent par le paramètre de diagnostic. AZU-0058 : voir CKV_AZURE_206 | _commit_ |
+| zizmor : 0 résultat moyen ou plus, 14 résultats faibles masqués (exécution locale du 08/12) | C06 | Accepté | Sévérité faible, sous le seuil de blocage | _run_ |
+| Trivy dépendances : 0 CVE haute ou critique (exécution locale du 08/12) | C05 | Rien à trier | | _run_ |

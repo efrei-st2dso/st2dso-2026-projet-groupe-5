@@ -1,0 +1,47 @@
+# Création ou mise à jour d'un compte agent à partir de l'empreinte de son mot de passe.
+# L'agent calcule l'empreinte sur son poste (python -m coffre.admin empreinte) : personne d'autre ne
+# connaît le mot de passe (E2). Exige l'approbation de l'environnement production (E1).
+name: agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: "E-mail de l'agent"
+        required: true
+      empreinte:
+        description: "Empreinte scrypt$… produite par l'agent"
+        required: true
+
+permissions: {}
+
+jobs:
+  creer:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      EMAIL: ${{ inputs.email }}
+      EMPREINTE: ${{ inputs.empreinte }}
+    steps:
+      - name: Valider les entrées
+        run: |
+          [[ "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "::error::E-mail invalide"; exit 1; }
+          [[ "$EMPREINTE" =~ ^scrypt\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$ ]] || { echo "::error::Empreinte invalide"; exit 1; }
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_DEPLOY }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Lancer le job admin
+        run: |
+          conteneur="properties.template.containers[0]"
+          image=$(az containerapp job show -n projet-g5-admin -g "$RG" --query "$conteneur.image" -o tsv)
+          stockage=$(az containerapp job show -n projet-g5-admin -g "$RG" --query "$conteneur.env[?name=='STORAGE_ACCOUNT_URL'].value | [0]" -o tsv)
+          # La surcharge remplace le conteneur du job : on repasse aussi sa configuration de stockage.
+          az containerapp job start -n projet-g5-admin -g "$RG" --container-name admin --image "$image" \
+            --env-vars "STOCKAGE=azure" "STORAGE_ACCOUNT_URL=$stockage" \
+              "ADMIN_COMMANDE=creer-agent" "ADMIN_EMAIL=$EMAIL" "ADMIN_EMPREINTE=$EMPREINTE" \
+            --query name -o tsv
