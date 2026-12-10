@@ -84,18 +84,40 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # Dérive ciblée : stockage, rétention, journaux et alertes, qui ne dépendent d'aucune Container App.
+      # L'identité de lecture ne peut pas lister les secrets des Container Apps (listSecrets) : leur image
+      # est couverte par C14 (signature de l'image servie), leurs droits par le contrôle des rôles ci-dessous.
       # Code 0 : conforme. Code 2 : la réalité diffère du code, donc quelqu'un a modifié l'infra hors pipeline.
       - name: Plan de dérive
         run: |
           source scripts/image-en-production.sh
           scripts/terraform-init.sh
           set +e
-          terraform -chdir=infra plan -input=false -lock=false -detailed-exitcode -no-color > derive.txt
+          terraform -chdir=infra plan -input=false -lock=false -detailed-exitcode -no-color \
+            -target=azurerm_storage_account.coffre \
+            -target=azurerm_storage_container.meta \
+            -target=azurerm_storage_container.documents \
+            -target=azurerm_storage_management_policy.retention \
+            -target=azurerm_monitor_diagnostic_setting.blobs \
+            -target=azurerm_log_analytics_workspace.coffre \
+            -target=azurerm_application_insights.coffre \
+            -target=azurerm_monitor_action_group.astreinte \
+            -target=azurerm_monitor_scheduled_query_rules_alert_v2.detections \
+            -target=azurerm_monitor_activity_log_alert.changements_sensibles > derive.txt 2>&1
           code=$?
           set -e
           { echo '### Dérive'; echo '```'; tail -n 60 derive.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$code" = 2 ]; then echo "::error::Dérive détectée entre Terraform et Azure"; fi
           exit "$code"
+
+      # Les seuls droits attendus sur le compte de stockage : 3 × Storage Blob Data Contributor (app, purge, admin).
+      - name: Rôles sur le compte de stockage
+        run: |
+          sa=$(az storage account list -g "$RG" --query "[?starts_with(name,'stcoffreg5')].id | [0]" -o tsv)
+          roles=$(az role assignment list --scope "$sa" --query "[?scope=='$sa'].roleDefinitionName" -o tsv | sort | uniq -c)
+          { echo '### Rôles sur le compte de stockage'; echo '```'; echo "$roles"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          attendu=$(printf '%7s %s' 3 'Storage Blob Data Contributor')
+          [ "$roles" = "$attendu" ] || { echo "::error::Rôles inattendus sur le compte de stockage"; exit 1; }
 
   astreinte:
     name: Prévenir l'astreinte

@@ -114,7 +114,8 @@ jobs:
       - name: Plan et règles Rego
         run: |
           scripts/terraform-init.sh
-          terraform -chdir=infra plan -input=false -lock-timeout=5m -out=tfplan
+          # Identité de lecture : pas de refresh (listSecrets refusé). Le job production refait un plan complet.
+          terraform -chdir=infra plan -input=false -lock-timeout=5m -refresh=false -out=tfplan
           terraform -chdir=infra show -json tfplan > tfplan.json
           conftest test tfplan.json -p policy
           { echo '### Plan soumis à approbation'; echo '```'; terraform -chdir=infra show -no-color tfplan | tail -n 80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
