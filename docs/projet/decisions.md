@@ -57,9 +57,11 @@ C, B, B.
 
 ### Trace (commit ou run)
 
-- Règles de `main` et environnement `production` : _capture ou lien des réglages_
-- Run de PR bloqué par la règle Semgrep maison : _lien_
-- Run de production approuvé par une autre personne que l'auteur : _lien_
+- Ruleset `protection-main` (PR, 1 approbation, CODEOWNERS, approbation du dernier push, 7 checks de `pr.yml`) et environnement `production` (3 approbateurs, « Prevent self-review », sans contournement admin, branche `main` seule) : réglages du dépôt, montrés en démonstration
+- Fusion de la [PR #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/1) après approbation de Maxence02, l'auteur ne pouvant pas s'approuver
+- [PR #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/2), [run bloqué](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48434006463) : C04 (règle Semgrep maison) et C03 (matrice d'autorisation) en échec, les 5 autres contrôles verts
+- [PR #4](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/4) Dependabot, [run bloqué](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48435995538) : C09 refuse l'image `python:3.15.0-slim` (CVE-2026-144304, CRITICAL, corrigeable)
+- [livraison #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48435872901) : fusion par Maxence02, déploiement approuvé par Yetapi ; [livraison #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48441981204) : même circuit pour le correctif #9
 
 ## 2. Accès du pipeline à la plateforme et secrets (E2)
 
@@ -109,8 +111,8 @@ C et c.
 
 ### Trace (commit ou run)
 
-- `infra/main.tf` (`shared_access_key_enabled = false`) et `policy/coffre.rego` (R4) : _commit_
-- Run de PR : connexion avec l'identité de lecture uniquement : _lien_
+- `infra/main.tf` (`shared_access_key_enabled = false`) et `policy/coffre.rego` (R4) : [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915)
+- [pr #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48433895251) : connexion OIDC avec l'identité de lecture, plan réel et Rego sur le plan ; [livraison #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48435872901) : identité de déploiement obtenue uniquement dans le job `production`, après approbation
 
 ## 3. Preuve de ce qui tourne en production (E3)
 
@@ -162,8 +164,8 @@ Pour les trois limites du TP 4 :
 
 ### Trace (commit ou run)
 
-- Run de livraison avec signature, SBOM et provenance : _lien_
-- Run `livraison` lancé avec le digest d'une image non signée (mode retour arrière) et refusé par C12 : _lien_
+- [livraison #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48435872901) et [#2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48441981204) : image publiée par digest, signée, SBOM et provenance attestées, signature revérifiée par C12 avant l'apply, `/health` = commit déployé (C13) ; [surveillance #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48442716765) : signature de l'image servie revérifiée (C14)
+- Refus d'une image non signée par C12 : démontrable en lançant `livraison` avec le digest d'une image publiée hors pipeline (mode retour arrière). Non encore exécuté
 
 ## 4. Plateforme et données (décision libre)
 
@@ -204,7 +206,7 @@ B, c, ii.
 
 ### Trace (commit ou run)
 
-- `app/coffre/purge.py`, `app/tests/test_parcours.py::test_purge_30_jours_apres_decision`, `infra/main.tf` : _commit_
+- `app/coffre/purge.py` et `test_purge_30_jours_apres_decision` : [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/36e8c3bb1a7d6ab12595f2f3e37462b43f490c61) ; job `purge` et cycle de vie : [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) ; déployés par [livraison #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48435872901)
 
 ## 5. Détecter les attaques et prouver qu'on les détecte (E5, E6, décision libre)
 
@@ -253,6 +255,6 @@ C. Nous reprenons la golden rule GR11 du TP 1 (toute action sensible est journal
 
 ### Trace (commit ou run)
 
-- `infra/surveillance.tf`, `app/coffre/journal.py` : _commit_
-- Run C19 réussi et e-mail reçu : _lien_
-- Run C16 qui détecte une modification provoquée : _lien_
+- `infra/surveillance.tf`, `app/coffre/journal.py` : [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915), [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/36e8c3bb1a7d6ab12595f2f3e37462b43f490c61)
+- [test-detection #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48437527508) : attaque simulée, événements D1 et D3 reçus dans Application Insights **et** alerte déclenchée
+- [surveillance #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48437435876) : C16 en échec (403 `listSecrets`), issue [#8](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/issues/8) ouverte par l'astreinte ; corrigé par la [PR #9](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/9) ; [surveillance #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48442716765) vert. La détection d'une modification manuelle provoquée reste à démontrer

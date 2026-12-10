@@ -70,17 +70,17 @@ Sinon il **alerte**. Ce qui change sans commit (bases de CVE, état réel de l'i
 
 ### Budget de minutes
 
-Budget communiqué en séance : **___ min**. Estimation, à remplacer par les durées mesurées (chaque job est arrondi à la minute supérieure) :
+Budget communiqué en séance : **___ min**. Durées **mesurées** sur les runs du 10/12 (chaque job est arrondi à la minute supérieure) :
 
-| Flux | Jobs | Min. par run | Runs par mois | Total |
+| Flux | Run de référence | Min. par run | Runs par mois | Total |
 |---|---|---|---|---|
-| PR (`pr.yml`) | 7 jobs parallèles | ~12 | ~40 | ~480 |
-| Livraison (`livraison.yml`) | image, plan, production | ~8 | ~12 | ~100 |
-| C14 | 1 job, 4 fois par jour | ~2 | 120 | ~240 |
-| C16 | 1 job | ~2 | 30 | ~60 |
-| C19 | 1 job | ~6 | 4 | ~25 |
+| PR (`pr.yml`, 7 jobs) | [pr #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48433895251) | 8 | ~40 | ~320 |
+| Livraison (`livraison.yml`) | [livraison #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48441981204) | 5 à 6 | ~12 | ~70 |
+| C14 toutes les 6 h | [surveillance #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48442716765) | 1 | 90 | ~90 |
+| C14 + C16 la nuit | [surveillance #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48442716765) | 2 | 30 | ~60 |
+| C19 hebdomadaire | [test-detection #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48437527508) | 7 | 4 | ~28 |
 
-Si le budget est dépassé, on réduit dans cet ordre :
+Soit environ **570 minutes par mois**. Si le budget est dépassé, on réduit dans cet ordre :
 1. C14 passe à 12 h (la marge sur E4 baisse de 6 h) ;
 2. C07 et C08 sont regroupés avec C02 dans un même job ;
 3. C09 ne tourne plus en PR, seulement sur `main`.
@@ -89,15 +89,19 @@ Si le budget est dépassé, on réduit dans cet ordre :
 
 | Résultat | Contrôle | Corrigé ou accepté | Justification | Lien |
 |---|---|---|---|---|
-| `listSecrets` refusé à l'identité de lecture : le premier contrôle de dérive après le déploiement échoue (403), comme tout plan de PR qui rafraîchit une Container App | C16, C08 | Corrigé | Plans de lecture sans refresh, le plan complet reste fait par `production` avant l'apply. Dérive ciblée hors Container Apps, plus un contrôle `az` des rôles. Constat fait en exploitation, invisible tant que les apps n'existaient pas | _run surveillance #1, PR du correctif_ |
-| CKV2_AZURE_21 : lectures Blob non journalisées | C07 | Corrigé | Paramètre de diagnostic `StorageRead/Write/Delete` vers Log Analytics (C20). Checkov ne le reconnaît pas, d'où l'annotation qui renvoie au correctif | _commit_ |
-| CKV2_AZURE_38 : soft delete désactivé | C07 | Accepté | Volontaire : le soft delete garderait les documents après J+30 (M10) | _commit_ |
-| CKV_AZURE_59, CKV2_AZURE_33 : accès réseau public, pas d'endpoint privé | C07 | Accepté | L'environnement Container Apps partagé n'est pas dans notre réseau. Compensé par R4 (aucune clé) et l'accès par identité seule | _commit_ |
-| CKV_AZURE_206 : stockage LRS | C07 | Accepté | Documents transitoires, le candidat peut redéposer. Budget commun | _commit_ |
-| CKV2_AZURE_1 : pas de clé gérée par le client | C07 | Accepté | Une clé client imposerait la purge protection du Key Vault, qui bloquerait la suppression du projet | _commit_ |
-| CKV_AZURE_33 : journalisation Queue | C07 | Accepté (faux positif) | Aucune file Queue n'est utilisée | _commit_ |
-| AZU-0061 : pas de double chiffrement au repos (Trivy seul, Checkov ne le signale pas) | C07 | Corrigé | `infrastructure_encryption_enabled = true`, sans coût. Confirme la conclusion du TP 3 sur le croisement des scanners | _commit_ |
-| AZU-0012 (CRITICAL) : règles réseau absentes | C07 | Accepté | Même constat que CKV_AZURE_59, annoté `#trivy:ignore` avec renvoi à la justification | _commit_ |
-| AZU-0057 (MEDIUM) : journalisation du compte, AZU-0058 (LOW) : pas de GRS | C07 | Accepté (affiché, non bloquant) | AZU-0057 vise la journalisation classique des files. Les journaux Blob passent par le paramètre de diagnostic. AZU-0058 : voir CKV_AZURE_206 | _commit_ |
-| zizmor : 0 résultat moyen ou plus, 14 résultats faibles masqués (exécution locale du 08/12) | C06 | Accepté | Sévérité faible, sous le seuil de blocage | _run_ |
-| Trivy dépendances : 0 CVE haute ou critique (exécution locale du 08/12) | C05 | Rien à trier | | _run_ |
+| Route `/dossiers/{dossier_id}/export` sans `verifier_proprietaire()` ([PR #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/2), démonstration) | C04, C03 | Bloqué | La règle Semgrep maison et la matrice d'autorisation refusent la route ; la PR ne peut pas être fusionnée | [run](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48434006463) |
+| CVE-2026-144304 (CRITICAL, corrigeable) dans `certifi` 2026.6.17 de l'image `python:3.15.0-slim` proposée par Dependabot ([PR #4](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/4)) | C09 | Bloqué | L'image de base proposée apporte une CVE critique ; notre `certifi` est déjà en 2026.11.20. La mise à jour attend une image corrigée | [run](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48435995538) |
+| CVE-2025-71176 (MODERATE, 6,8) dans pytest 8.3.4 | C15 | Accepté en attendant la [PR #7](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/7) | Dépendance de test uniquement, vecteur local, absente de l'image de production : alerte sans blocage, conformément à la décision 1 | alerte Dependabot #1 |
+| Montée de version majeure `azurerm` 4 → 5 proposée par Dependabot ([PR #5](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/5)) | C15, C07-C08 | Reportée | Checks verts, mais version majeure : relecture du changelog avant fusion, jamais de fusion automatique | [PR #5](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/5) |
+| `listSecrets` refusé à l'identité de lecture : le premier contrôle de dérive après le déploiement échoue (403), comme tout plan de PR qui rafraîchit une Container App | C16, C08 | Corrigé | Plans de lecture sans refresh, le plan complet reste fait par `production` avant l'apply. Dérive ciblée hors Container Apps, plus un contrôle `az` des rôles. Constat fait en exploitation, invisible tant que les apps n'existaient pas | [surveillance #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48437435876), [PR #9](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/pull/9), [surveillance #2](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48442716765) |
+| CKV2_AZURE_21 : lectures Blob non journalisées | C07 | Corrigé | Paramètre de diagnostic `StorageRead/Write/Delete` vers Log Analytics (C20). Checkov ne le reconnaît pas, d'où l'annotation qui renvoie au correctif | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) |
+| CKV2_AZURE_38 : soft delete désactivé | C07 | Accepté | Volontaire : le soft delete garderait les documents après J+30 (M10) | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) |
+| CKV_AZURE_59, CKV2_AZURE_33 : accès réseau public, pas d'endpoint privé | C07 | Accepté | L'environnement Container Apps partagé n'est pas dans notre réseau. Compensé par R4 (aucune clé) et l'accès par identité seule | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) |
+| CKV_AZURE_206 : stockage LRS | C07 | Accepté | Documents transitoires, le candidat peut redéposer. Budget commun | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) |
+| CKV2_AZURE_1 : pas de clé gérée par le client | C07 | Accepté | Une clé client imposerait la purge protection du Key Vault, qui bloquerait la suppression du projet | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) |
+| CKV_AZURE_33 : journalisation Queue | C07 | Accepté (faux positif) | Aucune file Queue n'est utilisée | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) |
+| AZU-0061 : pas de double chiffrement au repos (Trivy seul, Checkov ne le signale pas) | C07 | Corrigé | `infrastructure_encryption_enabled = true`, sans coût. Confirme la conclusion du TP 3 sur le croisement des scanners | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/a2c02b11459f18788854ca19fe3e908ba765418d) |
+| AZU-0012 (CRITICAL) : règles réseau absentes | C07 | Accepté | Même constat que CKV_AZURE_59, annoté `#trivy:ignore` avec renvoi à la justification | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/a2c02b11459f18788854ca19fe3e908ba765418d) |
+| AZU-0057 (MEDIUM) : journalisation du compte, AZU-0058 (LOW) : pas de GRS | C07 | Accepté (affiché, non bloquant) | AZU-0057 vise la journalisation classique des files. Les journaux Blob passent par le paramètre de diagnostic. AZU-0058 : voir CKV_AZURE_206 | [commit](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/commit/df0151232b6770719b65548f7e16866249a9c915) |
+| zizmor : 0 résultat moyen ou plus, 14 résultats faibles masqués | C06 | Accepté | Sévérité faible, sous le seuil de blocage | [pr #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48433895251) |
+| Trivy dépendances : 0 CVE critique corrigeable | C05 | Rien à trier | | [pr #1](https://github.com/efrei-st2dso/st2dso-2026-projet-groupe-5/actions/runs/48433895251) |
