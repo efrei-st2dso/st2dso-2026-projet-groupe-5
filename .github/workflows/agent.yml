@@ -40,13 +40,22 @@ jobs:
           conteneur="properties.template.containers[0]"
           image=$(az containerapp job show -n projet-g5-admin -g "$RG" --query "$conteneur.image" -o tsv)
           stockage=$(az containerapp job show -n projet-g5-admin -g "$RG" --query "$conteneur.env[?name=='STORAGE_ACCOUNT_URL'].value | [0]" -o tsv)
-          # La surcharge remplace tout le conteneur du job : on repasse sa commande et sa configuration de
-          # stockage, sinon l'image démarre l'API au lieu de coffre.admin.
-          execution=$(az containerapp job start -n projet-g5-admin -g "$RG" --container-name admin --image "$image" \
-            --command "python" "-m" "coffre.admin" \
-            --env-vars "STOCKAGE=azure" "STORAGE_ACCOUNT_URL=$stockage" \
-              "ADMIN_COMMANDE=creer-agent" "ADMIN_EMAIL=$EMAIL" "ADMIN_EMPREINTE=$EMPREINTE" \
-            --query name -o tsv)
+          job_id=$(az containerapp job show -n projet-g5-admin -g "$RG" --query id -o tsv)
+          # La surcharge remplace tout le conteneur du job : commande, ressources et variables sont repassées.
+          # L'appel REST garde la commande sous forme de liste, ce que « az containerapp job start » ne permet pas.
+          jq -n --arg image "$image" --arg stockage "$stockage" --arg email "$EMAIL" --arg empreinte "$EMPREINTE" '{
+            containers: [{
+              name: "admin", image: $image, command: ["python", "-m", "coffre.admin"],
+              resources: {cpu: 0.25, memory: "0.5Gi"},
+              env: [
+                {name: "STOCKAGE", value: "azure"}, {name: "STORAGE_ACCOUNT_URL", value: $stockage},
+                {name: "ADMIN_COMMANDE", value: "creer-agent"},
+                {name: "ADMIN_EMAIL", value: $email}, {name: "ADMIN_EMPREINTE", value: $empreinte}
+              ]
+            }]
+          }' > surcharge.json
+          execution=$(az rest --method post --url "https://management.azure.com${job_id}/start?api-version=2024-03-01" \
+            --body @surcharge.json --query name -o tsv)
           echo "Exécution : $execution"
           # Le run ne réussit que si le job a réellement créé le compte.
           for _ in $(seq 1 30); do
